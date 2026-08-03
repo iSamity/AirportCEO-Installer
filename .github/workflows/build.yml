@@ -108,4 +108,6 @@ jobs:
           fail_on_unmatched_files: true
           # Tags with a suffix (e.g. v0.1.0-beta) are published as pre-releases.
           prerelease: ${{ contains(github.ref_name, '-') }}
-          generate_release_notes: true
+          # Only one matrix job may generate notes; otherwise each OS appends
+          # another "Full Changelog" line to the same release body.
+          generate_release_notes: ${{ matrix.os == 'ubuntu-latest' }}
