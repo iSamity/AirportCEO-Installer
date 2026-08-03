@@ -71,8 +71,6 @@ jobs:
           New-Item -ItemType Directory -Force out | Out-Null
           $f = "AirportCEO-Mod-Installer-Windows.exe"
           Copy-Item dist/AirportCEO-Mod-Installer.exe "out/$f"
-          $h = (Get-FileHash "out/$f" -Algorithm SHA256).Hash.ToLower()
-          "$h  $f" | Out-File -Encoding ascii -NoNewline "out/$f.sha256"
 
       - name: Package (Linux)
         if: runner.os == 'Linux'
@@ -80,7 +78,6 @@ jobs:
           mkdir -p out
           cp dist/AirportCEO-Mod-Installer out/AirportCEO-Mod-Installer-Linux
           chmod +x out/AirportCEO-Mod-Installer-Linux
-          (cd out && sha256sum AirportCEO-Mod-Installer-Linux > AirportCEO-Mod-Installer-Linux.sha256)
 
       - name: Package (macOS)
         if: runner.os == 'macOS'
@@ -95,7 +92,6 @@ jobs:
             cp dist/AirportCEO-Mod-Installer out/AirportCEO-Mod-Installer-macOS
             chmod +x out/AirportCEO-Mod-Installer-macOS
           fi
-          (cd out && for f in AirportCEO-Mod-Installer-macOS*; do shasum -a 256 "$f" > "$f.sha256"; done)
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
