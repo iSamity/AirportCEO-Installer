@@ -22,6 +22,23 @@ Then just click **Install** — it finds Airport CEO, downloads the mod loader,
 and sets everything up. Add mods afterwards by dropping their `.dll` files into
 `BepInEx/plugins/`.
 
+### First launch: "unknown publisher" warnings
+
+The downloads aren't code-signed (signing certificates cost money), so your OS
+shows a one-time scary-looking warning. This is expected — here's how to get
+past it:
+
+- **Windows — "Windows protected your PC" (SmartScreen):**
+  click **More info**, then **Run anyway**.
+- **macOS — "cannot be opened because it is from an unidentified developer":**
+  **right-click** (or Control-click) the app → **Open** → **Open** again. Using
+  right-click → Open is what makes the "Open" button appear; double-clicking
+  won't.
+- **Linux:** no warning; just make sure it's executable (`chmod +x`).
+
+Prefer to verify before you run it? Each download ships with a `.sha256`
+checksum file — see [Verifying your download](#verifying-your-download).
+
 ## What it does
 
 1. Detects your OS and locates the Airport CEO install (parses Steam's
@@ -41,8 +58,41 @@ and sets everything up. Add mods afterwards by dropping their `.dll` files into
    - **Windows:** none needed.
 5. Verifies `BepInEx/` exists and creates an empty `BepInEx/plugins/` for mods.
 
-> **Scope (v1):** installs the loader + BepInEx only. Mods are still added by
-> dropping their `.dll` files into `BepInEx/plugins/`.
+> **Scope:** installs the loader + BepInEx and manages that install (update,
+> verify, repair, uninstall). Mods are still added by dropping their `.dll`
+> files into `BepInEx/plugins/`. A curated in-app mod list is planned for v2.
+
+### Verifying your download
+
+Every release includes a `.sha256` file next to each download. To confirm your
+file wasn't corrupted or tampered with, compare the hashes:
+
+```powershell
+# Windows (PowerShell)
+(Get-FileHash .\AirportCEO-Mod-Installer-Windows.exe -Algorithm SHA256).Hash
+Get-Content .\AirportCEO-Mod-Installer-Windows.exe.sha256   # should match
+```
+
+```bash
+# Linux
+sha256sum -c AirportCEO-Mod-Installer-Linux.sha256
+
+# macOS
+shasum -a 256 -c AirportCEO-Mod-Installer-macOS.zip.sha256
+```
+
+### Verify / repair / uninstall
+
+- **Verify** (GUI button, or `--verify`) reports what's installed, its version,
+  whether the launch option is set, and lists your mods — without changing
+  anything.
+- **Reinstall / repair** (checkbox, or `--force`) forces a clean copy.
+- **Uninstall** (GUI button, or `--uninstall`) removes BepInEx + the loader and
+  clears the Steam launch option. ⚠ This also removes mods in
+  `BepInEx/plugins/`; you'll be asked to confirm.
+
+The installer also checks GitHub on startup and tells you if a newer version of
+*itself* is available (disable with `--no-update-check`).
 
 ### Running it again (update / repair)
 
@@ -72,6 +122,9 @@ python main.py
 # Command line
 python main.py --help
 python main.py --dry-run                       # detect + show the plan
+python main.py --verify                        # health check, no changes
+python main.py --force                         # reinstall / repair
+python main.py --uninstall                     # remove loader + mods
 python main.py --game-path "D:/Games/Airport CEO"
 python main.py --non-steam
 ```

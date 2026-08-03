@@ -8,8 +8,15 @@ import sys
 import tempfile
 from pathlib import Path
 
-from . import steam
-from .core import Level, Progress, run_install
+from . import __version__, github, steam
+from .core import (
+    Level,
+    Progress,
+    inspect_install,
+    report_health,
+    run_install,
+    run_uninstall,
+)
 
 
 def detect(game_path: str | None) -> tuple[Path | None, steam.SteamInfo | None, bool]:
@@ -67,7 +74,14 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Reinstall even if the latest version is already installed (repair).",
     )
+    parser.add_argument("--verify", action="store_true", help="Check what's installed and its health; don't change anything.")
+    parser.add_argument("--uninstall", action="store_true", help="Remove BepInEx + mods and clear the launch option.")
+    parser.add_argument("--no-update-check", action="store_true", help="Skip the installer self-update check.")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     args = parser.parse_args(argv)
+
+    if not args.no_update_check:
+        _self_update_notice()
 
     game_dir, info, is_steam = detect(args.game_path)
     if args.non_steam:
@@ -81,6 +95,19 @@ def main(argv: list[str] | None = None) -> int:
     _print(Progress(Level.INFO, f"OS: {platform.system()}  |  Steam install: {is_steam}"))
     _print(Progress(Level.INFO, f"Game folder: {game_dir}"))
 
+    if args.verify:
+        report_health(inspect_install(game_dir, info, is_steam), _print)
+        return 0
+
+    if args.uninstall:
+        _print(Progress(Level.WARN, "This removes BepInEx AND any mods in BepInEx/plugins."))
+        answer = input("Type 'yes' to uninstall: ").strip().lower()
+        if answer != "yes":
+            _print(Progress(Level.INFO, "Cancelled."))
+            return 0
+        ok = run_uninstall(game_dir, info, is_steam, _print)
+        return 0 if ok else 1
+
     if args.dry_run:
         from .core import build_plan
 
@@ -93,6 +120,19 @@ def main(argv: list[str] | None = None) -> int:
     with tempfile.TemporaryDirectory(prefix="aceo-mod-") as td:
         ok = run_install(game_dir, info, is_steam, Path(td), _print, force=args.force)
     return 0 if ok else 1
+
+
+def _self_update_notice() -> None:
+    """Print a one-line notice if a newer installer release exists."""
+    newer = github.check_self_update(__version__)
+    if newer:
+        _print(
+            Progress(
+                Level.ACTION,
+                f"A newer installer is available: {newer.tag} (you have {__version__}).\n"
+                f"    Download it from {newer.html_url or 'the Releases page'}",
+            )
+        )
 
 
 if __name__ == "__main__":

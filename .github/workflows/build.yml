@@ -48,6 +48,17 @@ jobs:
       - name: Install PyInstaller
         run: python -m pip install --upgrade pip pyinstaller
 
+      - name: Stamp version from tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: python
+        run: |
+          import os, re, pathlib
+          tag = os.environ["GITHUB_REF_NAME"].lstrip("vV")
+          p = pathlib.Path("installer/__init__.py")
+          s = re.sub(r'__version__ = ".*"', f'__version__ = "{tag}"', p.read_text())
+          p.write_text(s)
+          print("Stamped version:", tag)
+
       - name: Build
         run: python build.py
 
@@ -58,7 +69,10 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
-          Copy-Item dist/AirportCEO-Mod-Installer.exe out/AirportCEO-Mod-Installer-Windows.exe
+          $f = "AirportCEO-Mod-Installer-Windows.exe"
+          Copy-Item dist/AirportCEO-Mod-Installer.exe "out/$f"
+          $h = (Get-FileHash "out/$f" -Algorithm SHA256).Hash.ToLower()
+          "$h  $f" | Out-File -Encoding ascii -NoNewline "out/$f.sha256"
 
       - name: Package (Linux)
         if: runner.os == 'Linux'
@@ -66,6 +80,7 @@ jobs:
           mkdir -p out
           cp dist/AirportCEO-Mod-Installer out/AirportCEO-Mod-Installer-Linux
           chmod +x out/AirportCEO-Mod-Installer-Linux
+          (cd out && sha256sum AirportCEO-Mod-Installer-Linux > AirportCEO-Mod-Installer-Linux.sha256)
 
       - name: Package (macOS)
         if: runner.os == 'macOS'
@@ -80,6 +95,7 @@ jobs:
             cp dist/AirportCEO-Mod-Installer out/AirportCEO-Mod-Installer-macOS
             chmod +x out/AirportCEO-Mod-Installer-macOS
           fi
+          (cd out && for f in AirportCEO-Mod-Installer-macOS*; do shasum -a 256 "$f" > "$f.sha256"; done)
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4

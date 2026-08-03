@@ -12,11 +12,18 @@ import tempfile
 import threading
 import tkinter as tk
 from pathlib import Path
-from tkinter import filedialog, ttk
+from tkinter import filedialog, messagebox, ttk
 
-from . import steam
+from . import __version__, github, steam
 from .cli import detect
-from .core import Level, Progress, run_install
+from .core import (
+    Level,
+    Progress,
+    inspect_install,
+    report_health,
+    run_install,
+    run_uninstall,
+)
 
 # --- Airport CEO palette ---------------------------------------------------
 BG = "#262626"          # window background
@@ -139,23 +146,31 @@ class InstallerApp:
         self.install_btn.pack(side="left")
         self._hover(self.install_btn, PRIMARY, PRIMARY_HOVER)
 
-        self.choose_btn = tk.Button(
-            actions,
-            text="Choose game folder…",
-            command=self.on_choose_folder,
-            font=(FONT, 10),
-            bg=CARD,
-            fg=TEXT,
-            activebackground=CARD_HI,
-            activeforeground=TEXT,
-            relief="flat",
-            cursor="hand2",
-            padx=16,
-            pady=10,
-            bd=0,
-        )
-        self.choose_btn.pack(side="left", padx=(10, 0))
-        self._hover(self.choose_btn, CARD, CARD_HI)
+        self.secondary_btns: list[tk.Button] = []
+        for text, cmd in (
+            ("Choose game folder…", self.on_choose_folder),
+            ("Verify", self.on_verify),
+            ("Uninstall", self.on_uninstall),
+        ):
+            b = tk.Button(
+                actions,
+                text=text,
+                command=cmd,
+                font=(FONT, 10),
+                bg=CARD,
+                fg=TEXT,
+                activebackground=CARD_HI,
+                activeforeground=TEXT,
+                relief="flat",
+                cursor="hand2",
+                padx=16,
+                pady=10,
+                bd=0,
+            )
+            b.pack(side="left", padx=(10, 0))
+            self._hover(b, CARD, CARD_HI)
+            self.secondary_btns.append(b)
+        self.choose_btn = self.secondary_btns[0]
 
         tk.Label(
             outer,
@@ -213,6 +228,7 @@ class InstallerApp:
 
         self.root.after(100, self._pump)
         self.root.after(200, self._detect_async)
+        self.root.after(300, self._self_update_async)
 
     # --- styling helpers ---------------------------------------------------
     def _init_styles(self) -> None:
@@ -298,29 +314,94 @@ class InstallerApp:
             )
         self._on_detected(gd, info, is_steam)
 
-    # --- install -----------------------------------------------------------
-    def on_install(self) -> None:
-        if not self.game_dir or (self.worker and self.worker.is_alive()):
+    def _self_update_async(self) -> None:
+        def work() -> None:
+            try:
+                newer = github.check_self_update(__version__)
+            except Exception:
+                newer = None
+            if newer:
+                self.q.put(
+                    Progress(
+                        Level.ACTION,
+                        f"A newer installer is available: {newer.tag} (you have {__version__}). "
+                        f"Get it from {newer.html_url or 'the Releases page'}.",
+                    )
+                )
+
+        threading.Thread(target=work, daemon=True).start()
+
+    # --- background jobs ---------------------------------------------------
+    def _busy(self) -> bool:
+        return self.worker is not None and self.worker.is_alive()
+
+    def _set_busy(self, busy: bool, status: str = "") -> None:
+        self._enable_install(not busy and self.game_dir is not None)
+        for b in self.secondary_btns:
+            b.config(state="disabled" if busy else "normal")
+        if status:
+            self.status.config(text=status, fg=PRIMARY)
+
+    def _run_job(self, job, busy_status: str) -> None:
+        """Run ``job(report)`` on a worker thread and report done → bool."""
+        if not self.game_dir or self._busy():
             return
-        self._enable_install(False)
-        self.status.config(text="Installing…", fg=PRIMARY)
-        gd, info, is_steam = self.game_dir, self.info, self.is_steam
-        force = self.force_var.get()
+        self._set_busy(True, busy_status)
 
         def work() -> None:
             def report(p: Progress) -> None:
                 self.q.put(p)
 
             try:
-                with tempfile.TemporaryDirectory(prefix="aceo-mod-") as td:
-                    ok = run_install(gd, info, is_steam, Path(td), report, force=force)
-                self.q.put(("done", ok))
+                ok = job(report)
+                self.q.put(("done", bool(ok)))
             except Exception as e:  # surface any unexpected failure in the log
                 self.q.put(Progress(Level.ERROR, f"Unexpected error: {e}"))
                 self.q.put(("done", False))
 
         self.worker = threading.Thread(target=work, daemon=True)
         self.worker.start()
+
+    def on_install(self) -> None:
+        gd, info, is_steam = self.game_dir, self.info, self.is_steam
+        force = self.force_var.get()
+
+        def job(report: object) -> bool:
+            with tempfile.TemporaryDirectory(prefix="aceo-mod-") as td:
+                return run_install(gd, info, is_steam, Path(td), report, force=force)  # type: ignore[arg-type]
+
+        self._run_job(job, "Installing…")
+
+    def on_verify(self) -> None:
+        if not self.game_dir or self._busy():
+            return
+        gd, info, is_steam = self.game_dir, self.info, self.is_steam
+
+        def job(report: object) -> bool:
+            report(Progress(Level.INFO, "Checking your install…"))  # type: ignore[operator]
+            report_health(inspect_install(gd, info, is_steam), report)  # type: ignore[arg-type]
+            return True
+
+        self._run_job(job, "Verifying…")
+
+    def on_uninstall(self) -> None:
+        if not self.game_dir or self._busy():
+            return
+        if not messagebox.askyesno(
+            "Uninstall mod loader?",
+            "This removes BepInEx and the mod loader from:\n\n"
+            f"{self.game_dir}\n\n"
+            "⚠ Any mods you installed in BepInEx/plugins will also be removed.\n\n"
+            "Continue?",
+            icon="warning",
+        ):
+            return
+        gd, info, is_steam = self.game_dir, self.info, self.is_steam
+
+        def job(report: object) -> bool:
+            return run_uninstall(gd, info, is_steam, report)  # type: ignore[arg-type]
+
+        self._run_job(job, "Uninstalling…")
 
     # --- ui pump -----------------------------------------------------------
     def _pump(self) -> None:
@@ -348,12 +429,12 @@ class InstallerApp:
         self.log.see("end")
 
     def _on_done(self, ok: bool) -> None:
+        self.worker = None
+        self._set_busy(False)
         if ok:
-            self.progress["value"] = 100
-            self.status.config(text="Done! Launch the game from Steam.", fg="#8ce39a")
+            self.status.config(text="Done.", fg="#8ce39a")
         else:
             self.status.config(text="Finished with errors — see the log above.", fg="#ff6b6b")
-        self._enable_install(True)
 
 
 def main() -> int:

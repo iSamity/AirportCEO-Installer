@@ -7,6 +7,7 @@ a small callback so both the GUI and the CLI can share it.
 from __future__ import annotations
 
 import platform
+import shutil
 import zipfile
 from dataclasses import dataclass, field
 from enum import Enum
@@ -24,6 +25,22 @@ MAC_LAUNCH_OPTION_TEMPLATE = '"{game_dir}/run_bepinex.sh" %command%'
 # date" from "needs an update". Pre-existing manual installs won't have it, and
 # are treated as "version unknown -> update/repair".
 VERSION_MARKER_NAME = ".modloader_installed_version"
+
+# Files and folders the loader adds to the game directory. Used by the
+# uninstaller. NOTE: removing BepInEx also removes any mods the user placed in
+# BepInEx/plugins — callers must warn/confirm first.
+LOADER_FILES = [
+    "winhttp.dll",
+    "doorstop_config.ini",
+    ".doorstop_version",
+    "run_bepinex.sh",  # macOS
+    "changelog.txt",
+    "blacklist.txt",
+]
+LOADER_DIRS = [
+    "BepInEx",
+    "doorstop_libs",  # macOS
+]
 
 
 def _marker_path(game_dir: Path) -> Path:
@@ -349,3 +366,202 @@ def run_install(
     except OSError:
         pass
     return ok
+
+
+# --- uninstall -------------------------------------------------------------
+
+def _clear_launch_option(plan: Plan, report: Reporter) -> None:
+    """Remove the Steam launch option we set (surgically, per-app).
+
+    We clear only Airport CEO's LaunchOptions rather than restoring the whole
+    localconfig.vdf.bak — Steam rewrites that file constantly, so a stale backup
+    would clobber unrelated settings. The .bak is left in place as a manual
+    fallback.
+    """
+    if not plan.launch_option:
+        return  # Windows never had one
+    if not plan.steam or not plan.steam.user_config_files:
+        report(Progress(Level.ACTION, "Clear the launch option yourself in Steam > Airport CEO > Properties."))
+        return
+    if steam.is_steam_running():
+        report(
+            Progress(
+                Level.WARN,
+                "Steam is open, so I can't edit its config. Close Steam and clear the launch "
+                "option manually (Steam > Airport CEO > Properties > Launch Options).",
+            )
+        )
+        return
+    cleared = False
+    for cfg in plan.steam.user_config_files:
+        if steam.get_launch_options(cfg, steam.AIRPORT_CEO_APPID):
+            if steam.set_launch_options(cfg, steam.AIRPORT_CEO_APPID, ""):
+                cleared = True
+    if cleared:
+        report(Progress(Level.OK, "Cleared the Steam launch option."))
+
+
+def run_uninstall(
+    game_dir: Path,
+    info: steam.SteamInfo | None,
+    is_steam: bool,
+    report: Reporter,
+) -> bool:
+    """Remove BepInEx + the mod loader and clear the launch option.
+
+    WARNING: this removes BepInEx/plugins too, i.e. any mods the user installed.
+    Callers should confirm with the user first.
+    """
+    if steam.is_game_running():
+        report(Progress(Level.ERROR, "Airport CEO is running. Close it, then uninstall."))
+        return False
+
+    if not is_installed(game_dir):
+        report(Progress(Level.WARN, "BepInEx doesn't seem to be installed here — nothing to remove."))
+        # Still try to clear a stray launch option below.
+
+    removed = 0
+    for name in LOADER_DIRS:
+        target = game_dir / name
+        if target.is_dir():
+            try:
+                shutil.rmtree(target)
+                removed += 1
+                report(Progress(Level.OK, f"Removed {name}/"))
+            except OSError as e:
+                report(Progress(Level.ERROR, f"Could not remove {name}/: {e}"))
+                return False
+    for name in LOADER_FILES:
+        target = game_dir / name
+        if target.is_file():
+            try:
+                target.unlink()
+                removed += 1
+                report(Progress(Level.OK, f"Removed {name}"))
+            except OSError as e:
+                report(Progress(Level.WARN, f"Could not remove {name}: {e}"))
+
+    plan = build_plan(game_dir, info, is_steam)
+    _clear_launch_option(plan, report)
+
+    if removed:
+        report(Progress(Level.OK, "Uninstalled. Airport CEO is back to an unmodded state."))
+    else:
+        report(Progress(Level.INFO, "Nothing to remove."))
+    return True
+
+
+# --- verify / health -------------------------------------------------------
+
+@dataclass
+class Health:
+    installed: bool
+    version: str | None
+    core_ok: bool          # BepInEx/core present
+    loader_hook_ok: bool   # platform entry point (winhttp.dll / run_bepinex.sh)
+    mods: list[str] = field(default_factory=list)
+    launch_option_ok: bool | None = None  # None = not applicable (Windows)
+    latest_version: str | None = None
+    problems: list[str] = field(default_factory=list)
+
+
+def inspect_install(game_dir: Path, info: steam.SteamInfo | None, is_steam: bool) -> Health:
+    """Gather the health of an install without changing anything."""
+    plan = build_plan(game_dir, info, is_steam)
+    bepinex = game_dir / "BepInEx"
+    installed = bepinex.is_dir()
+    core_ok = (bepinex / "core").is_dir()
+
+    if plan.system == "Darwin":
+        loader_hook_ok = (game_dir / "run_bepinex.sh").is_file()
+    else:  # Windows + Linux (Proton) both use winhttp.dll
+        loader_hook_ok = (game_dir / "winhttp.dll").is_file()
+
+    # 'plugins' and 'Plugins' resolve to the same folder on case-insensitive
+    # filesystems (Windows/macOS), so track resolved dirs and mod names to
+    # avoid double-counting.
+    mod_names: set[str] = set()
+    seen_dirs: set[str] = set()
+    for sub in ("plugins", "Plugins"):
+        pdir = bepinex / sub
+        if not pdir.is_dir():
+            continue
+        key = str(pdir.resolve()).lower()
+        if key in seen_dirs:
+            continue
+        seen_dirs.add(key)
+        mod_names.update(p.name for p in pdir.glob("*.dll"))
+    mods = sorted(mod_names)
+
+    launch_ok: bool | None = None
+    if plan.launch_option:  # Linux/Mac only
+        launch_ok = False
+        needle = "run_bepinex.sh" if plan.system == "Darwin" else "winhttp.dll"
+        if plan.steam:
+            for cfg in plan.steam.user_config_files:
+                opt = steam.get_launch_options(cfg, steam.AIRPORT_CEO_APPID) or ""
+                if needle in opt:
+                    launch_ok = True
+                    break
+
+    latest = None
+    try:
+        latest = github.fetch_latest_release().tag
+    except github.GitHubError:
+        pass
+
+    problems: list[str] = []
+    if not installed:
+        problems.append("BepInEx is not installed.")
+    else:
+        if not core_ok:
+            problems.append("BepInEx/core is missing — install looks incomplete.")
+        if not loader_hook_ok:
+            hook = "run_bepinex.sh" if plan.system == "Darwin" else "winhttp.dll"
+            problems.append(f"{hook} is missing — the loader won't hook into the game.")
+        if launch_ok is False:
+            problems.append("The Steam launch option isn't set — mods won't load until it is.")
+    return Health(
+        installed=installed,
+        version=installed_version(game_dir),
+        core_ok=core_ok,
+        loader_hook_ok=loader_hook_ok,
+        mods=mods,
+        launch_option_ok=launch_ok,
+        latest_version=latest,
+        problems=problems,
+    )
+
+
+def report_health(h: Health, report: Reporter) -> None:
+    """Print a human-readable health summary via the reporter callback."""
+    if not h.installed:
+        report(Progress(Level.WARN, "BepInEx is NOT installed in this folder."))
+        return
+    report(Progress(Level.OK, f"BepInEx installed (version: {h.version or 'unknown'})."))
+    report(Progress(Level.OK if h.core_ok else Level.ERROR, f"BepInEx/core: {'present' if h.core_ok else 'MISSING'}"))
+    report(
+        Progress(
+            Level.OK if h.loader_hook_ok else Level.ERROR,
+            f"Loader hook: {'present' if h.loader_hook_ok else 'MISSING'}",
+        )
+    )
+    if h.launch_option_ok is not None:
+        report(
+            Progress(
+                Level.OK if h.launch_option_ok else Level.WARN,
+                f"Steam launch option: {'set' if h.launch_option_ok else 'NOT set'}",
+            )
+        )
+    if h.mods:
+        report(Progress(Level.INFO, f"Installed mods ({len(h.mods)}): " + ", ".join(h.mods)))
+    else:
+        report(Progress(Level.INFO, "No mods in BepInEx/plugins yet."))
+    if h.latest_version and h.version and h.version != h.latest_version:
+        report(Progress(Level.WARN, f"A newer mod loader is available: {h.latest_version} (you have {h.version})."))
+    if h.problems:
+        for p in h.problems:
+            report(Progress(Level.ERROR, p))
+        report(Progress(Level.ACTION, "Run a Reinstall / repair to fix the problems above."))
+    else:
+        report(Progress(Level.OK, "Everything looks healthy."))

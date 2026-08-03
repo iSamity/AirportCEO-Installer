@@ -248,6 +248,22 @@ def set_launch_options(config_file: Path, appid: str, launch_options: str) -> bo
         return False
 
 
+def get_launch_options(config_file: Path, appid: str) -> str | None:
+    """Read the current LaunchOptions for ``appid``, or None if unset/unreadable."""
+    try:
+        data = vdf.loads(config_file.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, vdf.VDFError):
+        return None
+    node = _get_ci(data, "UserLocalConfigStore")
+    for part in ("Software", "Valve", "Steam", "apps"):
+        node = _get_ci(node, part) if node is not None else None
+    app_node = _get_ci(node, appid) if node is not None else None
+    if isinstance(app_node, dict):
+        val = _get_ci(app_node, "LaunchOptions")
+        return val if isinstance(val, str) else None
+    return None
+
+
 def _get_ci(node: object, key: str):
     """Case-insensitive dict lookup that preserves the underlying dict."""
     if not isinstance(node, dict):

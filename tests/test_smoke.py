@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from installer import vdf  # noqa: E402
 from installer import core  # noqa: E402
+from installer import github  # noqa: E402
 from installer.core import build_plan  # noqa: E402
 from installer import steam  # noqa: E402
 
@@ -117,6 +118,29 @@ def test_version_marker(tmp: Path) -> None:
     check("fresh dir not installed", core.is_installed(tmp / "empty") is False)
 
 
+def test_version_compare() -> None:
+    check("newer patch", github.is_newer("v1.0.6", "v1.0.5") is True)
+    check("older is not newer", github.is_newer("v1.0.5", "v1.0.6") is False)
+    check("equal is not newer", github.is_newer("v0.1.0", "0.1.0") is False)
+    check("stable beats beta", github.is_newer("v0.1.0", "0.1.0-beta") is True)
+    check("beta not newer than stable", github.is_newer("v0.1.0-beta", "0.1.0") is False)
+    check("minor bump", github.is_newer("v0.2.0", "0.1.9") is True)
+    check("padding 0.1 vs 0.1.0", github.is_newer("v0.1", "0.1.0") is False)
+
+
+def test_uninstall(tmp: Path) -> None:
+    game = tmp / "Airport CEO"
+    (game / "BepInEx" / "plugins").mkdir(parents=True)
+    (game / "BepInEx" / "core").mkdir(parents=True)
+    (game / "winhttp.dll").write_text("x")
+    (game / "doorstop_config.ini").write_text("x")
+    core._write_version_marker(game, "v1.0.6")
+    ok = core.run_uninstall(game, None, False, lambda p: None)
+    check("uninstall returns True", ok)
+    check("BepInEx removed", not (game / "BepInEx").exists())
+    check("winhttp.dll removed", not (game / "winhttp.dll").exists())
+
+
 if __name__ == "__main__":
     import tempfile
 
@@ -126,4 +150,7 @@ if __name__ == "__main__":
     test_plan()
     with tempfile.TemporaryDirectory() as td:
         test_version_marker(Path(td))
+    test_version_compare()
+    with tempfile.TemporaryDirectory() as td:
+        test_uninstall(Path(td))
     print("\nAll smoke tests passed.")
