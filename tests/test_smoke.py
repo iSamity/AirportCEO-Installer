@@ -1,0 +1,116 @@
+"""Runnable without a game install: exercises VDF + planning logic.
+
+    python -m tests.test_smoke      (from the project root)
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from installer import vdf  # noqa: E402
+from installer.core import build_plan  # noqa: E402
+from installer import steam  # noqa: E402
+
+SAMPLE_LIBRARYFOLDERS = """
+"libraryfolders"
+{
+    "0"
+    {
+        "path"        "C:\\\\Program Files (x86)\\\\Steam"
+        "apps"
+        {
+            "673610"    "123456"
+        }
+    }
+    "1"
+    {
+        "path"        "D:\\\\SteamLibrary"
+        "apps"
+        {
+            "220"    "999"
+        }
+    }
+}
+"""
+
+SAMPLE_LOCALCONFIG = """
+"UserLocalConfigStore"
+{
+    "Software"
+    {
+        "Valve"
+        {
+            "Steam"
+            {
+                "apps"
+                {
+                    "673610"
+                    {
+                        "LastPlayed"    "1700000000"
+                    }
+                }
+            }
+        }
+    }
+}
+"""
+
+
+def check(name: str, cond: bool) -> None:
+    print(("PASS" if cond else "FAIL"), "-", name)
+    if not cond:
+        raise SystemExit(1)
+
+
+def test_vdf_roundtrip() -> None:
+    data = vdf.loads(SAMPLE_LIBRARYFOLDERS)
+    check("libraryfolders parsed", "libraryfolders" in data)
+    apps = data["libraryfolders"]["0"]["apps"]  # type: ignore[index]
+    check("appid 673610 present", "673610" in apps)
+    # Serialize and re-parse: structure must survive.
+    again = vdf.loads(vdf.dumps(data))
+    check("roundtrip preserves appid", "673610" in again["libraryfolders"]["0"]["apps"])  # type: ignore[index]
+    check(
+        "roundtrip preserves backslash path",
+        again["libraryfolders"]["1"]["path"] == "D:\\SteamLibrary",  # type: ignore[index]
+    )
+
+
+def test_set_launch_options(tmp: Path) -> None:
+    cfg = tmp / "localconfig.vdf"
+    cfg.write_text(SAMPLE_LOCALCONFIG, encoding="utf-8")
+    ok = steam.set_launch_options(cfg, "673610", 'WINEDLLOVERRIDES="winhttp.dll=n,b" %command%')
+    check("set_launch_options returned True", ok)
+    reparsed = vdf.loads(cfg.read_text(encoding="utf-8"))
+    lo = reparsed["UserLocalConfigStore"]["Software"]["Valve"]["Steam"]["apps"]["673610"]["LaunchOptions"]  # type: ignore[index]
+    check("launch option written", "winhttp.dll" in lo)
+    check("backup created", (tmp / "localconfig.vdf.bak").exists())
+
+
+def test_plan() -> None:
+    import platform
+
+    plan = build_plan(Path("/games/Airport CEO"), None, True)
+    system = platform.system()
+    if system == "Windows":
+        check("windows asset", plan.asset_name == "Windows-Steam.zip")
+        check("windows no launch option", plan.launch_option is None)
+    elif system == "Linux":
+        check("linux uses windows build", plan.asset_name == "Windows-Steam.zip")
+        check("linux launch option", "winhttp.dll" in (plan.launch_option or ""))
+    elif system == "Darwin":
+        check("mac asset", plan.asset_name == "Mac-Steam.zip")
+        check("mac launch option", "run_bepinex.sh" in (plan.launch_option or ""))
+
+
+if __name__ == "__main__":
+    import tempfile
+
+    test_vdf_roundtrip()
+    with tempfile.TemporaryDirectory() as td:
+        test_set_launch_options(Path(td))
+    test_plan()
+    print("\nAll smoke tests passed.")

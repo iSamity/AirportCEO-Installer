@@ -1,0 +1,2 @@
+# Only needed to build standalone executables. Runtime is stdlib-only.
+pyinstaller>=6.0
