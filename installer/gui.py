@@ -365,12 +365,13 @@ class InstallerApp:
     def on_install(self) -> None:
         gd, info, is_steam = self.game_dir, self.info, self.is_steam
         force = self.force_var.get()
+        busy = "Reinstalling…" if force else "Installing…"
 
         def job(report: object) -> bool:
             with tempfile.TemporaryDirectory(prefix="aceo-mod-") as td:
                 return run_install(gd, info, is_steam, Path(td), report, force=force)  # type: ignore[arg-type]
 
-        self._run_job(job, "Installing…")
+        self._run_job(job, busy)
 
     def on_verify(self) -> None:
         if not self.game_dir or self._busy():

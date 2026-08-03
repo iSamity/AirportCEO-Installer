@@ -22,8 +22,8 @@ LINUX_LAUNCH_OPTION = 'WINEDLLOVERRIDES="winhttp.dll=n,b" %command%'
 MAC_LAUNCH_OPTION_TEMPLATE = '"{game_dir}/run_bepinex.sh" %command%'
 
 # We record the installed release tag here so re-runs can tell "already up to
-# date" from "needs an update". Pre-existing manual installs won't have it, and
-# are treated as "version unknown -> update/repair".
+# date" from "needs an update". Pre-existing manual installs won't have it;
+# those are left alone unless the user ticks repair/force.
 VERSION_MARKER_NAME = ".modloader_installed_version"
 
 # Files and folders the loader adds to the game directory. Used by the
@@ -284,35 +284,43 @@ def run_install(
     # --- already installed? decide fresh install / update / up-to-date ------
     current = installed_version(game_dir)
     already = is_installed(game_dir)
-    if already and current == release.tag and not force:
-        report(
-            Progress(
-                Level.OK,
-                f"You're already up to date (mod loader {release.tag} is installed). "
-                "Nothing to do.",
+    if already and not force:
+        # No version marker (manual / older install): leave it alone unless they
+        # explicitly ask for repair. Only re-download when we know they're behind.
+        if current is None:
+            report(
+                Progress(
+                    Level.OK,
+                    "BepInEx / the mod loader is already installed. Nothing to do.",
+                )
             )
-        )
-        report(
-            Progress(
-                Level.INFO,
-                "Add mods by dropping their .dll files into BepInEx/plugins. "
-                "(Re-run with a repair/reinstall to force a clean copy.)",
-            )
-        )
-        return True
-    if already:
-        if force:
-            report(Progress(Level.INFO, f"Reinstalling/repairing to {release.tag}..."))
-        elif current:
-            report(Progress(Level.INFO, f"Updating mod loader {current} -> {release.tag}..."))
-        else:
             report(
                 Progress(
                     Level.INFO,
-                    f"Existing BepInEx install found (version unknown); updating to {release.tag}. "
-                    "Your installed mods in BepInEx/plugins will be left in place.",
+                    "Tick “Reinstall / repair” if you want a fresh copy, or use Verify "
+                    "to check health. Add mods by dropping .dll files into BepInEx/plugins.",
                 )
             )
+            return True
+        if not github.is_newer(release.tag, current):
+            report(
+                Progress(
+                    Level.OK,
+                    f"You're already up to date (mod loader {current} is installed). "
+                    "Nothing to do.",
+                )
+            )
+            report(
+                Progress(
+                    Level.INFO,
+                    "Add mods by dropping their .dll files into BepInEx/plugins. "
+                    "(Tick “Reinstall / repair” to force a clean copy.)",
+                )
+            )
+            return True
+        report(Progress(Level.INFO, f"Updating mod loader {current} -> {release.tag}..."))
+    elif already and force:
+        report(Progress(Level.INFO, f"Reinstalling/repairing to {release.tag}..."))
     else:
         report(Progress(Level.INFO, f"Fresh install of mod loader {release.tag}."))
 

@@ -128,6 +128,33 @@ def test_version_compare() -> None:
     check("padding 0.1 vs 0.1.0", github.is_newer("v0.1", "0.1.0") is False)
 
 
+def test_install_skips_when_already_present(tmp: Path) -> None:
+    """Re-runs must no-op when BepInEx is already there (unless --force)."""
+    game = tmp / "Airport CEO"
+    (game / "BepInEx").mkdir(parents=True)
+    work = tmp / "work"
+    work.mkdir()
+    msgs: list[str] = []
+
+    fake = github.Release(tag="v1.0.6", assets=[])
+    real_fetch = github.fetch_latest_release
+    github.fetch_latest_release = lambda repo=github.REPO: fake  # type: ignore[assignment]
+    try:
+        # Unknown version (no marker) → nothing to do.
+        ok = core.run_install(game, None, True, work, lambda p: msgs.append(p.message), force=False)
+        check("unknown version skips", ok is True)
+        check("unknown version says nothing to do", any("already installed" in m.lower() for m in msgs))
+
+        # Matching marker → nothing to do.
+        msgs.clear()
+        core._write_version_marker(game, "v1.0.6")
+        ok = core.run_install(game, None, True, work, lambda p: msgs.append(p.message), force=False)
+        check("same version skips", ok is True)
+        check("same version says up to date", any("up to date" in m.lower() for m in msgs))
+    finally:
+        github.fetch_latest_release = real_fetch  # type: ignore[assignment]
+
+
 def test_uninstall(tmp: Path) -> None:
     game = tmp / "Airport CEO"
     (game / "BepInEx" / "plugins").mkdir(parents=True)
@@ -151,6 +178,8 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as td:
         test_version_marker(Path(td))
     test_version_compare()
+    with tempfile.TemporaryDirectory() as td:
+        test_install_skips_when_already_present(Path(td))
     with tempfile.TemporaryDirectory() as td:
         test_uninstall(Path(td))
     print("\nAll smoke tests passed.")
