@@ -169,6 +169,29 @@ def is_steam_running() -> bool:
         return False
 
 
+def looks_like_game_dir(path: Path) -> bool:
+    """Heuristic: does this folder actually look like an Airport CEO install?
+
+    Used to sanity-check a folder the user picks by hand, so we can warn them
+    if they selected e.g. their Steam root instead of the game folder itself.
+    """
+    if not path.is_dir():
+        return False
+    markers = [
+        "Airport CEO.exe",
+        "AirportCEO.exe",
+        "Airport CEO_Data",
+        "AirportCEO_Data",
+        "Airport CEO.app",  # macOS
+        "run_bepinex.sh",  # already-modded install
+    ]
+    for m in markers:
+        if (path / m).exists():
+            return True
+    # Fall back to "any Unity data folder is present".
+    return any(p.name.endswith("_Data") for p in path.iterdir() if p.is_dir())
+
+
 def is_game_running() -> bool:
     """Best-effort check whether Airport CEO itself is running.
 

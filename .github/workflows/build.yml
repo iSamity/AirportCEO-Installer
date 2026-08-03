@@ -16,6 +16,12 @@ on:
 permissions:
   contents: write # needed to create/attach release assets
 
+env:
+  # Run the workflow's JavaScript actions on the Node.js 24 runtime now,
+  # ahead of GitHub making it the default (2026). Avoids Node 20 deprecation
+  # warnings. The build itself is Python (PyInstaller) and uses no Node.
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
 jobs:
   build:
     name: Build (${{ matrix.os }})
@@ -88,3 +94,6 @@ jobs:
         with:
           files: out/*
           fail_on_unmatched_files: true
+          # Tags with a suffix (e.g. v0.1.0-beta) are published as pre-releases.
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true
