@@ -60,6 +60,13 @@ def main(argv: list[str] | None = None) -> int:
         help="Force the non-Steam ('Other') build even if a Steam install is found.",
     )
     parser.add_argument("--dry-run", action="store_true", help="Detect and print the plan; don't install.")
+    parser.add_argument(
+        "--force",
+        "--repair",
+        dest="force",
+        action="store_true",
+        help="Reinstall even if the latest version is already installed (repair).",
+    )
     args = parser.parse_args(argv)
 
     game_dir, info, is_steam = detect(args.game_path)
@@ -84,7 +91,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     with tempfile.TemporaryDirectory(prefix="aceo-mod-") as td:
-        ok = run_install(game_dir, info, is_steam, Path(td), _print)
+        ok = run_install(game_dir, info, is_steam, Path(td), _print, force=args.force)
     return 0 if ok else 1
 
 

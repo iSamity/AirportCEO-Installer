@@ -7,7 +7,6 @@ a small callback so both the GUI and the CLI can share it.
 from __future__ import annotations
 
 import platform
-import shutil
 import zipfile
 from dataclasses import dataclass, field
 from enum import Enum
@@ -20,6 +19,40 @@ from . import github, steam
 LINUX_LAUNCH_OPTION = 'WINEDLLOVERRIDES="winhttp.dll=n,b" %command%'
 # Mac uses the run_bepinex.sh script the archive ships; %s is the game dir.
 MAC_LAUNCH_OPTION_TEMPLATE = '"{game_dir}/run_bepinex.sh" %command%'
+
+# We record the installed release tag here so re-runs can tell "already up to
+# date" from "needs an update". Pre-existing manual installs won't have it, and
+# are treated as "version unknown -> update/repair".
+VERSION_MARKER_NAME = ".modloader_installed_version"
+
+
+def _marker_path(game_dir: Path) -> Path:
+    return game_dir / "BepInEx" / VERSION_MARKER_NAME
+
+
+def installed_version(game_dir: Path) -> str | None:
+    """Return the release tag recorded by a previous run, or None."""
+    marker = _marker_path(game_dir)
+    if marker.is_file():
+        try:
+            return marker.read_text(encoding="utf-8").strip() or None
+        except OSError:
+            return None
+    return None
+
+
+def _write_version_marker(game_dir: Path, tag: str) -> None:
+    marker = _marker_path(game_dir)
+    try:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(tag, encoding="utf-8")
+    except OSError:
+        pass  # non-fatal; only affects the up-to-date check on the next run
+
+
+def is_installed(game_dir: Path) -> bool:
+    """True if a BepInEx install already exists in the game folder."""
+    return (game_dir / "BepInEx").is_dir()
 
 
 class Level(Enum):
@@ -192,15 +225,79 @@ def run_install(
     is_steam: bool,
     workdir: Path,
     report: Reporter,
+    force: bool = False,
 ) -> bool:
-    """Execute the full install. Returns True on success."""
+    """Execute the full install. Returns True on success.
+
+    ``force`` reinstalls even when the latest version is already present
+    (repair). The game must be closed; Steam is best closed but not required.
+    """
     plan = build_plan(game_dir, info, is_steam)
+
+    # --- pre-flight: never write while the game holds the files open --------
+    if steam.is_game_running():
+        report(
+            Progress(
+                Level.ERROR,
+                "Airport CEO is currently running. Please close the game completely, "
+                "then run this installer again.",
+            )
+        )
+        return False
+
     for note in plan.notes:
         report(Progress(Level.INFO, note))
+
+    # Steam being open only blocks the automatic launch-option step (Linux/Mac).
+    # It's safe to proceed; we just warn and fall back to guided instructions.
+    if plan.launch_option and steam.is_steam_running():
+        report(
+            Progress(
+                Level.WARN,
+                "Steam is open. You can continue, but to let me set the launch option "
+                "automatically, close Steam first. Otherwise I'll show you the option to "
+                "paste in by hand at the end.",
+            )
+        )
 
     report(Progress(Level.INFO, "Checking for the latest mod loader release..."))
     release = github.fetch_latest_release()
     report(Progress(Level.OK, f"Latest release: {release.tag}"))
+
+    # --- already installed? decide fresh install / update / up-to-date ------
+    current = installed_version(game_dir)
+    already = is_installed(game_dir)
+    if already and current == release.tag and not force:
+        report(
+            Progress(
+                Level.OK,
+                f"You're already up to date (mod loader {release.tag} is installed). "
+                "Nothing to do.",
+            )
+        )
+        report(
+            Progress(
+                Level.INFO,
+                "Add mods by dropping their .dll files into BepInEx/plugins. "
+                "(Re-run with a repair/reinstall to force a clean copy.)",
+            )
+        )
+        return True
+    if already:
+        if force:
+            report(Progress(Level.INFO, f"Reinstalling/repairing to {release.tag}..."))
+        elif current:
+            report(Progress(Level.INFO, f"Updating mod loader {current} -> {release.tag}..."))
+        else:
+            report(
+                Progress(
+                    Level.INFO,
+                    f"Existing BepInEx install found (version unknown); updating to {release.tag}. "
+                    "Your installed mods in BepInEx/plugins will be left in place.",
+                )
+            )
+    else:
+        report(Progress(Level.INFO, f"Fresh install of mod loader {release.tag}."))
 
     asset = release.asset(plan.asset_name)
     if asset is None:
@@ -218,7 +315,20 @@ def run_install(
     report(Progress(Level.OK, f"Downloaded {asset.name}."))
 
     report(Progress(Level.INFO, f"Installing into {plan.game_dir}..."))
-    extract_zip(zip_path, plan.game_dir, report)
+    try:
+        extract_zip(zip_path, plan.game_dir, report)
+    except PermissionError:
+        # Almost always the game (or an antivirus) still holding a file open.
+        report(
+            Progress(
+                Level.ERROR,
+                "Couldn't write the files — something has them locked. Make sure Airport CEO "
+                "is fully closed (check the system tray) and try again.",
+            )
+        )
+        return False
+
+    _write_version_marker(plan.game_dir, release.tag)
 
     if plan.system == "Darwin":
         _apply_mac_permissions(plan.game_dir, report)

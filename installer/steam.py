@@ -169,6 +169,27 @@ def is_steam_running() -> bool:
         return False
 
 
+def is_game_running() -> bool:
+    """Best-effort check whether Airport CEO itself is running.
+
+    Matches the game executable ("Airport CEO.exe", with a space), which is
+    distinct from this installer's own process name
+    ("AirportCEO-Mod-Installer.exe", no space) so we never mistake ourselves
+    for the game. On Linux the game runs under Proton, but the Windows exe name
+    still appears in the process command line.
+    """
+    system = platform.system()
+    try:
+        if system == "Windows":
+            out = os.popen("tasklist /NH").read().lower()
+            return "airport ceo.exe" in out
+        else:
+            # -f matches the full command line; -i is case-insensitive.
+            return os.system('pgrep -fi "airport ceo" >/dev/null 2>&1') == 0
+    except Exception:
+        return False
+
+
 def set_launch_options(config_file: Path, appid: str, launch_options: str) -> bool:
     """Set LaunchOptions for ``appid`` in a localconfig.vdf. Returns True on write.
 

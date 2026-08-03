@@ -85,6 +85,20 @@ class InstallerApp:
             pady=8,
         ).grid(row=0, column=1, padx=6)
 
+        self.force_var = tk.BooleanVar(value=False)
+        tk.Checkbutton(
+            root,
+            text="Reinstall / repair (even if already up to date)",
+            variable=self.force_var,
+            fg="#8b949e",
+            bg="#0d1117",
+            activebackground="#0d1117",
+            activeforeground="#d6d6d6",
+            selectcolor="#0d1117",
+            relief="flat",
+            highlightthickness=0,
+        ).pack(pady=(8, 0))
+
         self.progress = ttk.Progressbar(root, length=560, mode="determinate", maximum=100)
         self.progress.pack(pady=(14, 6))
 
@@ -139,6 +153,7 @@ class InstallerApp:
         self.install_btn.config(state="disabled")
         self.status.config(text="Installing…", fg="#79c0ff")
         gd, info, is_steam = self.game_dir, self.info, self.is_steam
+        force = self.force_var.get()
 
         def work() -> None:
             def report(p: Progress) -> None:
@@ -146,7 +161,7 @@ class InstallerApp:
 
             try:
                 with tempfile.TemporaryDirectory(prefix="aceo-mod-") as td:
-                    ok = run_install(gd, info, is_steam, Path(td), report)
+                    ok = run_install(gd, info, is_steam, Path(td), report, force=force)
                 self.q.put(("done", ok))
             except Exception as e:  # surface any unexpected failure in the log
                 self.q.put(Progress(Level.ERROR, f"Unexpected error: {e}"))

@@ -11,6 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from installer import vdf  # noqa: E402
+from installer import core  # noqa: E402
 from installer.core import build_plan  # noqa: E402
 from installer import steam  # noqa: E402
 
@@ -106,6 +107,16 @@ def test_plan() -> None:
         check("mac launch option", "run_bepinex.sh" in (plan.launch_option or ""))
 
 
+def test_version_marker(tmp: Path) -> None:
+    game = tmp / "Airport CEO"
+    (game / "BepInEx").mkdir(parents=True)
+    check("no marker initially", core.installed_version(game) is None)
+    check("is_installed true once BepInEx exists", core.is_installed(game) is True)
+    core._write_version_marker(game, "v1.0.6")
+    check("marker reads back", core.installed_version(game) == "v1.0.6")
+    check("fresh dir not installed", core.is_installed(tmp / "empty") is False)
+
+
 if __name__ == "__main__":
     import tempfile
 
@@ -113,4 +124,6 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as td:
         test_set_launch_options(Path(td))
     test_plan()
+    with tempfile.TemporaryDirectory() as td:
+        test_version_marker(Path(td))
     print("\nAll smoke tests passed.")
