@@ -10,7 +10,6 @@ launch options.
 
 Grab the file for your operating system from the
 [**latest release**](https://github.com/iSamity/AirportCEO-Installer/releases/latest).
-No Python or other setup required — each file is a self-contained program.
 
 | Operating system | File | How to run |
 |------------------|------|------------|
